@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Living ASCII Portrait</title>
+<style>
+  body { margin:0; background:#0b0b0d; color:#eee; font-family:monospace; overflow:hidden; }
+  canvas { display:block; touch-action:none; }
+  #bar { position:fixed; left:12px; bottom:12px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  #bar > * { background:#1c1c20; color:#eee; border:1px solid #444; border-radius:8px; padding:8px 12px; font:inherit; cursor:pointer; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<div id="bar">
+  <label>Upload photo <input type="file" id="file" accept="image/*" hidden></label>
+  <button id="cam">Use webcam</button>
+  <label>Detail <input type="range" id="detail" min="60" max="200" value="130"></label>
+  <button id="mode">Cursor: Attract</button>
+  <button id="color">Colour: off</button>
+  <button id="reveal">Replay reveal</button>
+  <input type="text" id="word" placeholder="Your text (optional)" maxlength="60">
+  <button id="record">Record video</button>
+  <button id="save">Save PNG</button>
+</div>
+
+<script>
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+// Small hidden canvas: one pixel = one character
+const sample = document.createElement('canvas');
+const sctx = sample.getContext('2d', { willReadFrequently: true });
+
+const CHARS = " .:-=+*?17#08@";   // dark -> bright
+const detail = document.getElementById('detail');
+const mouse = { x: -999, y: -999 };
+let source = null, video = null;
+let useColor = false, revealStart = null, recorder = null;
+const word = document.getElementById('word');
+
+// Cursor effects
+const MODES = ['Attract', 'Repel', 'Swirl'];
+let mode = 0;
+document.getElementById('mode').onclick = e => {
+  mode = (mode + 1) % MODES.length;
+  e.target.textContent = 'Cursor: ' + MODES[mode];
+};
+const tilt = { x: 0, y: 0 };
+let sparks = [], waves = [];
+addEventListener('pointermove', e => {
+  sparks.push({ x: e.clientX, y: e.clientY, vx: Math.random() - 0.5, vy: Math.random() - 0.5, life: 1 });
+  if (sparks.length > 80) sparks.shift();
+});
+canvas.addEventListener('pointerdown', e => waves.push({ x: e.clientX, y: e.clientY, r: 0 }));
+
+document.getElementById('color').onclick = e => {
+  useColor = !useColor;
+  e.target.textContent = 'Colour: ' + (useColor ? 'on' : 'off');
+};
+document.getElementById('reveal').onclick = () => { revealStart = null; };
+
+const recordBtn = document.getElementById('record');
+recordBtn.onclick = () => {
+  if (recorder) { recorder.stop(); return; }
+  if (!window.MediaRecorder) { alert('This browser cannot record video.'); return; }
+  const chunks = [];
+  recorder = new MediaRecorder(canvas.captureStream(30));
+  recorder.ondataavailable = e => chunks.push(e.data);
+  recorder.onstop = () => {
+    const type = recorder.mimeType;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(chunks, { type }));
+    a.download = 'ascii-portrait.' + (type.includes('mp4') ? 'mp4' : 'webm');
+    a.click();
+    recorder = null;
+    recordBtn.textContent = 'Record video';
+  };
+  recorder.start();
+  recordBtn.textContent = 'Stop and save';
+  revealStart = null;   // each recording begins with the reveal
+};
+
+function resize() {
+  canvas.width = innerWidth;
+  canvas.height = innerHeight;
+}
+addEventListener('resize', resize);
+// Let go when the cursor or finger leaves
+const release = () => { mouse.x = mouse.y = -999; };
+document.documentElement.addEventListener('pointerleave', release);
+addEventListener('pointerup', e => { if (e.pointerType === 'touch') release(); });
+addEventListener('pointercancel', release);
+resize();
+
+addEventListener('pointermove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+
+document.getElementById('file').onchange = e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => { stopCam(); source = img; revealStart = null; URL.revokeObjectURL(img.src); };
+  img.src = URL.createObjectURL(file);
+};
+
+function stopCam() {
+  if (video) video.srcObject.getTracks().forEach(t => t.stop());
+  video = null;
+}
+
+document.getElementById('cam').onclick = async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    stopCam();
+    video = document.createElement('video');
+    video.srcObject = stream;
+    video.muted = true;
+    await video.play();
+    source = video;
+    revealStart = null;
+  } catch (err) {
+    alert('Could not open the camera: ' + err.message);
+  }
+};
+
+document.getElementById('save').onclick = () => {
+  const a = document.createElement('a');
+  a.download = 'ascii-portrait.png';
+  a.href = canvas.toDataURL('image/png');
+  a.click();
+};
+
+// Change these to tune the feel
+const RADIUS = 140;    // how far the cursor reaches
+const PULL = 0.05;     // attraction strength
+const SWAY = 0.18;     // how much cursor movement drags the characters
+const SPRING = 0.06;   // how quickly they return
+const DAMPING = 0.86;  // closer to 1 = sways longer
+let offsetX = [], offsetY = [], velX = [], velY = [];
+let lastX = -999, lastY = -999;
+
+function draw(time) {
+  requestAnimationFrame(draw);
+  ctx.fillStyle = '#0b0b0d';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (!source) {
+    ctx.fillStyle = '#eee';
+    ctx.font = '18px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Upload a photo or use your webcam', canvas.width / 2, canvas.height / 2);
+    return;
+  }
+
+  const w = source.videoWidth || source.naturalWidth;
+  const h = source.videoHeight || source.naturalHeight;
+  if (!w || !h) return;
+
+  // Fit the picture inside the window
+  const scale = Math.min(canvas.width / w, canvas.height / h);
+  const outW = w * scale, outH = h * scale;
+  // The whole portrait leans gently toward the cursor
+  const inside = mouse.x >= 0;
+  tilt.x += ((inside ? (mouse.x / canvas.width - 0.5) * 50 : 0) - tilt.x) * 0.05;
+  tilt.y += ((inside ? (mouse.y / canvas.height - 0.5) * 30 : 0) - tilt.y) * 0.05;
+  const offX = (canvas.width - outW) / 2 + tilt.x, offY = (canvas.height - outH) / 2 + tilt.y;
+  waves.forEach(v => v.r += 12);
+  waves = waves.filter(v => v.r < Math.hypot(canvas.width, canvas.height));
+
+  const cols = Number(detail.value);
+  const cell = outW / cols;
+  const rows = Math.max(1, Math.floor(outH / cell));
+
+  sample.width = cols;
+  sample.height = rows;
+  if (source === video) {            // mirror the webcam
+    sctx.translate(cols, 0);
+    sctx.scale(-1, 1);
+  }
+  sctx.drawImage(source, 0, 0, cols, rows);
+  if (revealStart === null) revealStart = time;
+  const t = Math.min(1, Math.max(0, (time - revealStart) / 2500));
+  const away = Math.pow(1 - t, 3);          // 1 = scattered, 0 = in place
+  const text = word.value.replace(/\s+/g, '');
+  let letter = 0;
+  if (offsetX.length !== cols * rows) {
+    offsetX = new Float32Array(cols * rows);
+    offsetY = new Float32Array(cols * rows);
+    velX = new Float32Array(cols * rows);
+    velY = new Float32Array(cols * rows);
+  }
+  // Cursor speed since the last frame (capped to avoid jumps)
+  const cap = v => Math.max(-40, Math.min(40, v));
+  const moveX = lastX < -900 ? 0 : cap(mouse.x - lastX);
+  const moveY = lastY < -900 ? 0 : cap(mouse.y - lastY);
+  lastX = mouse.x;
+  lastY = mouse.y;
+  const px = sctx.getImageData(0, 0, cols, rows).data;
+
+  ctx.font = `bold ${cell * 1.2}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const i = (y * cols + x) * 4;
+      let light = (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255;
+      light = Math.min(1, Math.max(0, (light - 0.5) * 1.35 + 0.5));  // contrast
+      if (light < 0.08) continue;
+
+      // Gentle shimmer so the portrait feels alive
+      const wave = Math.sin(time * 0.003 + x * 0.35 + y * 0.2);
+      let index = Math.round(light * (CHARS.length - 1) + wave * 0.7);
+      index = Math.min(CHARS.length - 1, Math.max(1, index));
+
+      let drawX = offX + (x + 0.5) * cell;
+      let drawY = offY + (y + 0.5) * cell;
+
+      // Reveal: each character flies in from a fixed random-looking spot
+      const rx = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+      const ry = Math.sin(x * 39.3468 + y * 11.135) * 24634.6345;
+      drawX += (rx - Math.floor(rx) - 0.5) * canvas.width * away;
+      drawY += (ry - Math.floor(ry) - 0.5) * canvas.height * away;
+
+      // Soft attraction + sway: each character is on its own little spring
+      const k = y * cols + x;
+      const dx = mouse.x - (drawX + offsetX[k]), dy = mouse.y - (drawY + offsetY[k]);
+      const dist = Math.hypot(dx, dy);
+      if (dist < RADIUS) {
+        const near = (1 - dist / RADIUS) ** 2;
+        const pullX = mode === 0 ? dx : mode === 1 ? -dx : -dy;
+        const pullY = mode === 0 ? dy : mode === 1 ? -dy : dx;
+        velX[k] += pullX * near * PULL + moveX * near * SWAY;
+        velY[k] += pullY * near * PULL + moveY * near * SWAY;
+      }
+      for (const v of waves) {           // click = shockwave
+        const ex = drawX - v.x, ey = drawY - v.y, d = Math.hypot(ex, ey);
+        if (d > 1 && Math.abs(d - v.r) < 18) { velX[k] += ex / d * 2.5; velY[k] += ey / d * 2.5; }
+      }
+      velX[k] = (velX[k] - offsetX[k] * SPRING) * DAMPING;
+      velY[k] = (velY[k] - offsetY[k] * SPRING) * DAMPING;
+      offsetX[k] += velX[k];
+      offsetY[k] += velY[k];
+      drawX += offsetX[k];
+      drawY += offsetY[k];
+
+      ctx.fillStyle = useColor
+        ? `rgb(${px[i]},${px[i + 1]},${px[i + 2]})`
+        : `rgba(240,240,245,${0.25 + light * 0.75})`;
+      const glyph = text ? text[letter++ % text.length] : CHARS[index];
+      ctx.fillText(glyph, drawX, drawY);
+    }
+  }
+
+  // Sparkle trail behind the cursor
+  for (const q of sparks) {
+    q.x += q.vx; q.y += q.vy; q.life -= 0.025;
+    ctx.fillStyle = `rgba(255,190,230,${Math.max(0, q.life)})`;
+    ctx.fillRect(q.x, q.y, 3, 3);
+  }
+  sparks = sparks.filter(q => q.life > 0);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
