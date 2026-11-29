@@ -16,7 +16,7 @@
 <div id="bar">
   <label>Upload photo <input type="file" id="file" accept="image/*" hidden></label>
   <button id="cam">Use webcam</button>
-  <label>Detail <input type="range" id="detail" min="60" max="200" value="130"></label>
+  <label>Detail <input type="range" id="detail" min="30" max="180" value="70"></label>
   <button id="mode">Cursor: Attract</button>
   <button id="color">Colour: off</button>
   <button id="reveal">Replay reveal</button>
@@ -82,8 +82,12 @@ recordBtn.onclick = () => {
 };
 
 function resize() {
-  canvas.width = innerWidth;
-  canvas.height = innerHeight;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = innerWidth * dpr;
+  canvas.height = innerHeight * dpr;
+  canvas.style.width = innerWidth + 'px';
+  canvas.style.height = innerHeight + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 addEventListener('resize', resize);
 // Let go when the cursor or finger leaves
@@ -142,13 +146,13 @@ let lastX = -999, lastY = -999;
 function draw(time) {
   requestAnimationFrame(draw);
   ctx.fillStyle = '#0b0b0d';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, innerWidth, innerHeight);
 
   if (!source) {
     ctx.fillStyle = '#eee';
     ctx.font = '18px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('Upload a photo or use your webcam', canvas.width / 2, canvas.height / 2);
+    ctx.fillText('Upload a photo or use your webcam', innerWidth / 2, innerHeight / 2);
     return;
   }
 
@@ -157,15 +161,15 @@ function draw(time) {
   if (!w || !h) return;
 
   // Fit the picture inside the window
-  const scale = Math.min(canvas.width / w, canvas.height / h);
+  const scale = Math.min(innerWidth / w, innerHeight / h);
   const outW = w * scale, outH = h * scale;
   // The whole portrait leans gently toward the cursor
   const inside = mouse.x >= 0;
-  tilt.x += ((inside ? (mouse.x / canvas.width - 0.5) * 50 : 0) - tilt.x) * 0.05;
-  tilt.y += ((inside ? (mouse.y / canvas.height - 0.5) * 30 : 0) - tilt.y) * 0.05;
-  const offX = (canvas.width - outW) / 2 + tilt.x, offY = (canvas.height - outH) / 2 + tilt.y;
+  tilt.x += ((inside ? (mouse.x / innerWidth - 0.5) * 50 : 0) - tilt.x) * 0.05;
+  tilt.y += ((inside ? (mouse.y / innerHeight - 0.5) * 30 : 0) - tilt.y) * 0.05;
+  const offX = (innerWidth - outW) / 2 + tilt.x, offY = (innerHeight - outH) / 2 + tilt.y;
   waves.forEach(v => v.r += 12);
-  waves = waves.filter(v => v.r < Math.hypot(canvas.width, canvas.height));
+  waves = waves.filter(v => v.r < Math.hypot(innerWidth, innerHeight));
 
   const cols = Number(detail.value);
   const cell = outW / cols;
@@ -197,7 +201,7 @@ function draw(time) {
   lastY = mouse.y;
   const px = sctx.getImageData(0, 0, cols, rows).data;
 
-  ctx.font = `bold ${cell * 1.2}px monospace`;
+  ctx.font = `bold ${cell * 1.35}px Consolas, Menlo, monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
@@ -219,8 +223,8 @@ function draw(time) {
       // Reveal: each character flies in from a fixed random-looking spot
       const rx = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
       const ry = Math.sin(x * 39.3468 + y * 11.135) * 24634.6345;
-      drawX += (rx - Math.floor(rx) - 0.5) * canvas.width * away;
-      drawY += (ry - Math.floor(ry) - 0.5) * canvas.height * away;
+      drawX += (rx - Math.floor(rx) - 0.5) * innerWidth * away;
+      drawY += (ry - Math.floor(ry) - 0.5) * innerHeight * away;
 
       // Soft attraction + sway: each character is on its own little spring
       const k = y * cols + x;
@@ -246,7 +250,7 @@ function draw(time) {
 
       ctx.fillStyle = useColor
         ? `rgb(${px[i]},${px[i + 1]},${px[i + 2]})`
-        : `rgba(240,240,245,${0.25 + light * 0.75})`;
+        : `rgba(240,240,245,${0.5 + light * 0.5})`;
       const glyph = text ? text[letter++ % text.length] : CHARS[index];
       ctx.fillText(glyph, drawX, drawY);
     }
