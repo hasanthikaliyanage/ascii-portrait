@@ -17,6 +17,7 @@
   <label>Upload photo <input type="file" id="file" accept="image/*" hidden></label>
   <button id="cam">Use webcam</button>
   <label>Detail <input type="range" id="detail" min="30" max="180" value="70"></label>
+  <label>Clarity <input type="range" id="clarity" min="0" max="100" value="40"></label>
   <button id="mode">Cursor: Attract</button>
   <button id="color">Colour: off</button>
   <button id="reveal">Replay reveal</button>
@@ -199,6 +200,17 @@ function draw(time) {
   const moveY = lastY < -900 ? 0 : cap(mouse.y - lastY);
   lastX = mouse.x;
   lastY = mouse.y;
+  // Soft copy of the real photo behind the letters
+  const clarity = document.getElementById('clarity').value / 100;
+  ctx.save();
+  ctx.globalAlpha = clarity * t;
+  if (!useColor) ctx.filter = 'grayscale(1) contrast(1.2)';
+  if (source === video) {
+    ctx.translate(offX * 2 + outW, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(source, offX, offY, outW, outH);
+  ctx.restore();
   const px = sctx.getImageData(0, 0, cols, rows).data;
 
   ctx.font = `bold ${cell * 1.35}px Consolas, Menlo, monospace`;
