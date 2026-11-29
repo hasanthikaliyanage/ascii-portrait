@@ -16,8 +16,8 @@
 <div id="bar">
   <label>Upload photo <input type="file" id="file" accept="image/*" hidden></label>
   <button id="cam">Use webcam</button>
-  <label>Detail <input type="range" id="detail" min="50" max="200" value="140"></label>
-  <label>Clarity <input type="range" id="clarity" min="0" max="100" value="30"></label>
+  <label>Detail <input type="range" id="detail" min="50" max="200" value="120"></label>
+  <label>Clarity <input type="range" id="clarity" min="0" max="100" value="0"></label>
   <button id="mode">Cursor: Attract</button>
   <button id="color">Colour: off</button>
   <button id="reveal">Replay reveal</button>
@@ -33,7 +33,16 @@ const ctx = canvas.getContext('2d');
 const sample = document.createElement('canvas');
 const sctx = sample.getContext('2d', { willReadFrequently: true });
 
-const CHARS = " .:-=+*?17#08@";   // dark -> bright
+// Order the characters by how much ink each one really has, so shading is smooth
+const ink = ch => {
+  const c = document.createElement('canvas'); c.width = c.height = 40;
+  const g = c.getContext('2d');
+  g.font = 'bold 32px Consolas, Menlo, monospace';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(ch, 20, 20);
+  return g.getImageData(0, 0, 40, 40).data.reduce((sum, v, i) => i % 4 === 3 ? sum + v : sum, 0);
+};
+const CHARS = " " + [..."`.:-~=+*i?7fxZ0#8%&B@M"].sort((a, b) => ink(a) - ink(b)).join('');
 const detail = document.getElementById('detail');
 const mouse = { x: -999, y: -999 };
 let source = null, video = null;
@@ -239,9 +248,9 @@ function draw(time) {
       const n = y * cols + x;
       const around = (lum[x > 0 ? n - 1 : n] + lum[x < cols - 1 ? n + 1 : n] +
                       lum[y > 0 ? n - cols : n] + lum[y < rows - 1 ? n + cols : n]) / 4;
-      let light = (lum[n] + (lum[n] - around) * 0.8 - low) / range;
-      light = Math.min(1, Math.max(0, light));
-      if (light < 0.08) continue;
+      let light = (lum[n] + (lum[n] - around) * 1.0 - low) / range;
+      light = Math.pow(Math.min(1, Math.max(0, light)), 1.25);
+      if (light < 0.05) continue;
 
       // Gentle shimmer so the portrait feels alive
       const wave = Math.sin(time * 0.003 + x * 0.35 + y * 0.2);
@@ -281,7 +290,7 @@ function draw(time) {
 
       ctx.fillStyle = useColor
         ? `rgb(${px[i]},${px[i + 1]},${px[i + 2]})`
-        : `rgba(240,240,245,${0.3 + light * 0.7})`;
+        : `rgba(240,240,245,${0.2 + 0.8 * light})`;
       const glyph = text ? text[letter++ % text.length] : CHARS[index];
       ctx.fillText(glyph, drawX, drawY);
     }
