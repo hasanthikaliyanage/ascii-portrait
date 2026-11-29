@@ -16,8 +16,8 @@
 <div id="bar">
   <label>Upload photo <input type="file" id="file" accept="image/*" hidden></label>
   <button id="cam">Use webcam</button>
-  <label>Detail <input type="range" id="detail" min="30" max="180" value="70"></label>
-  <label>Clarity <input type="range" id="clarity" min="0" max="100" value="40"></label>
+  <label>Detail <input type="range" id="detail" min="50" max="200" value="140"></label>
+  <label>Clarity <input type="range" id="clarity" min="0" max="100" value="30"></label>
   <button id="mode">Cursor: Attract</button>
   <button id="color">Colour: off</button>
   <button id="reveal">Replay reveal</button>
@@ -182,6 +182,7 @@ function draw(time) {
     sctx.translate(cols, 0);
     sctx.scale(-1, 1);
   }
+  sctx.imageSmoothingQuality = 'high';
   sctx.drawImage(source, 0, 0, cols, rows);
   if (revealStart === null) revealStart = time;
   const t = Math.min(1, Math.max(0, (time - revealStart) / 2500));
@@ -213,6 +214,20 @@ function draw(time) {
   ctx.restore();
   const px = sctx.getImageData(0, 0, cols, rows).data;
 
+  // Brightness of every cell, then auto contrast (ignore the darkest and brightest 2%)
+  const lum = new Float32Array(cols * rows);
+  const hist = new Array(256).fill(0);
+  for (let n = 0; n < lum.length; n++) {
+    lum[n] = 0.299 * px[n * 4] + 0.587 * px[n * 4 + 1] + 0.114 * px[n * 4 + 2];
+    hist[Math.round(lum[n])]++;
+  }
+  const percentile = f => {
+    let sum = 0;
+    for (let v = 0; v < 256; v++) { sum += hist[v]; if (sum >= lum.length * f) return v; }
+    return 255;
+  };
+  const low = percentile(0.02), range = Math.max(40, percentile(0.98) - low);
+
   ctx.font = `bold ${cell * 1.35}px Consolas, Menlo, monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -220,13 +235,17 @@ function draw(time) {
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       const i = (y * cols + x) * 4;
-      let light = (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255;
-      light = Math.min(1, Math.max(0, (light - 0.5) * 1.35 + 0.5));  // contrast
+      // Sharpen: push each cell away from the average of its neighbours (eyes, lips, edges)
+      const n = y * cols + x;
+      const around = (lum[x > 0 ? n - 1 : n] + lum[x < cols - 1 ? n + 1 : n] +
+                      lum[y > 0 ? n - cols : n] + lum[y < rows - 1 ? n + cols : n]) / 4;
+      let light = (lum[n] + (lum[n] - around) * 0.8 - low) / range;
+      light = Math.min(1, Math.max(0, light));
       if (light < 0.08) continue;
 
       // Gentle shimmer so the portrait feels alive
       const wave = Math.sin(time * 0.003 + x * 0.35 + y * 0.2);
-      let index = Math.round(light * (CHARS.length - 1) + wave * 0.7);
+      let index = Math.round(light * (CHARS.length - 1) + wave * 0.25);
       index = Math.min(CHARS.length - 1, Math.max(1, index));
 
       let drawX = offX + (x + 0.5) * cell;
@@ -262,7 +281,7 @@ function draw(time) {
 
       ctx.fillStyle = useColor
         ? `rgb(${px[i]},${px[i + 1]},${px[i + 2]})`
-        : `rgba(240,240,245,${0.5 + light * 0.5})`;
+        : `rgba(240,240,245,${0.3 + light * 0.7})`;
       const glyph = text ? text[letter++ % text.length] : CHARS[index];
       ctx.fillText(glyph, drawX, drawY);
     }
